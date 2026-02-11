@@ -188,20 +188,48 @@ class StreamChunkConverter:
             tool_calls = self._get_attr(delta, "tool_calls")
             if tool_calls:
                 for tool_call in tool_calls:
+                    index = self._get_attr(tool_call, "index", 0)
+                    tool_call_id = self._get_attr(tool_call, "id")
+                    function_obj = self._get_attr(tool_call, "function", {})
+                    function_name = self._get_attr(function_obj, "name")
+                    arguments_delta = self._get_attr(function_obj, "arguments", "")
+
+                    # Track tool call state (id and name from first chunk)
+                    if tool_call_id and function_name:
+                        # First chunk for this tool call - store id and name
+                        self.tool_calls_map[index] = {
+                            "id": tool_call_id,
+                            "name": function_name,
+                            "arguments": arguments_delta
+                        }
+                    elif index in self.tool_calls_map:
+                        # Subsequent chunks - accumulate arguments
+                        self.tool_calls_map[index]["arguments"] += arguments_delta
+                    else:
+                        # Shouldn't happen, but handle gracefully
+                        self.tool_calls_map[index] = {
+                            "id": f"call_{self.timestamp}_{index}",
+                            "name": "",
+                            "arguments": arguments_delta
+                        }
+
+                    # Get tracked state for this tool call
+                    tracked_call = self.tool_calls_map[index]
+
                     chunks.append({
                         "type": "tool_call",
                         "id": self._get_attr(event, "id", self.generate_id()),
                         "model": self._get_attr(event, "model", self.model),
                         "timestamp": self.timestamp,
                         "toolCall": {
-                            "id": self._get_attr(tool_call, "id", f"call_{self.timestamp}"),
+                            "id": tracked_call["id"],
                             "type": "function",
                             "function": {
-                                "name": self._get_attr(self._get_attr(tool_call, "function", {}), "name", ""),
-                                "arguments": self._get_attr(self._get_attr(tool_call, "function", {}), "arguments", "")
+                                "name": tracked_call["name"],
+                                "arguments": arguments_delta  # Still send just the delta for this chunk
                             }
                         },
-                        "index": self._get_attr(tool_call, "index", 0)
+                        "index": index
                     })
         
         # Handle completion
